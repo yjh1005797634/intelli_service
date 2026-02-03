@@ -1,0 +1,9 @@
+
+
+{
+  "name": "intelli-service",
+  "version": "0.0.0",
+  "scripts": {
+    "dev": "cd frontend && npm run dev"
+  }
+}
