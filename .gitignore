@@ -3,12 +3,18 @@ node_modules/
 frontend/node_modules/
 backend/node_modules/
 
-# Python 虚拟环境
-venv/
-env/
-.venv/
-backend/venv/
-backend/.venv/
+# # Python 虚拟环境
+# venv/
+# env/
+# .venv/
+# backend/venv/
+# backend/.venv/
+
+# Python 虚拟环境 - 匹配任何名称的虚拟环境
+venv*/
+.venv*/
+env*/
+backend/venv_rag*/
 
 # Python 缓存文件
 __pycache__/
@@ -51,3 +57,7 @@ backend/*.sqlite3
 
 node_modules/
 package-lock.json
+
+# RAG 知识库原始文档与生成的数据
+backend/docs/
+backend/data/
