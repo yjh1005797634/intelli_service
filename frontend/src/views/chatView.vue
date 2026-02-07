@@ -3,7 +3,7 @@
     <!-- 顶部状态栏 -->
     <div class="status-bar">
       <div class="status-content">
-        <span class="status-title">智能客服</span>
+        <span class="status-title">智能客服 - 流式输出</span>
         <div class="status-indicator">
           <span class="status-dot"></span>
           <span class="status-text">在线</span>
@@ -13,7 +13,6 @@
 
     <!-- 消息显示区域 -->
     <div class="message-area">
-      <!-- 去掉el-card的直接包装，使用div替代 -->
       <div class="message-content" ref="messageContainer">
         <!-- 初始显示欢迎语 -->
         <div v-if="messages.length === 0" class="welcome-message">
@@ -22,7 +21,7 @@
               <span style="font-size: 16px;">🤖</span>
             </el-avatar>
             <div class="message-bubble assistant-bubble">
-              <div class="message-text">您好！我是您的AI助手，随时为您解答问题。</div>
+              <div class="message-text">您好！我是您的AI助手，支持实时流式输出，随时为您解答Vue.js相关问题。</div>
               <div class="message-time">{{ currentTime }}</div>
             </div>
           </div>
@@ -42,6 +41,11 @@
               </el-avatar>
               <div class="message-bubble assistant-bubble">
                 <div class="message-text">{{ message.content }}</div>
+                <div v-if="message.isTyping" class="typing-indicator">
+                  <span class="typing-dot"></span>
+                  <span class="typing-dot"></span>
+                  <span class="typing-dot"></span>
+                </div>
                 <div class="message-time">{{ message.time }}</div>
               </div>
             </div>
@@ -69,15 +73,17 @@
         size="large"
         clearable
         @keyup.enter="sendMessage"
+        :disabled="isLoading"
       >
         <template #append>
           <el-button 
             type="primary" 
             size="large"
             @click="sendMessage"
-            :disabled="!inputText.trim()"
+            :disabled="!inputText.trim() || isLoading"
+            :loading="isLoading"
           >
-            发送
+            {{ isLoading ? '回答中...' : '发送' }}
           </el-button>
         </template>
       </el-input>
@@ -85,15 +91,14 @@
   </div>
 </template>
 
-
 <script setup>
 import { ref, nextTick, onMounted, computed } from 'vue'
-import axios from 'axios'  // ✅ 关键：添加axios导入
 
 // 响应式数据
 const inputText = ref('')
 const messages = ref([])
 const messageContainer = ref(null)
+const isLoading = ref(false)
 const assistantAvatar = 'https://api.dicebear.com/7.x/bottts/svg?seed=assistant'
 
 // 当前时间
@@ -108,9 +113,9 @@ const formatTime = () => {
   return `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`
 }
 
-// 发送消息函数 - 已修复
+// 发送消息函数 - 流式版本
 const sendMessage = async () => {
-  if (!inputText.value.trim()) return
+  if (!inputText.value.trim() || isLoading.value) return
   
   const userMessage = inputText.value.trim()
   
@@ -125,37 +130,93 @@ const sendMessage = async () => {
   // 清空输入框
   inputText.value = ''
   
+  // 设置加载状态
+  isLoading.value = true
+  
   // 滚动到底部
   scrollToBottom()
   
   try {
-    // ✅ 调用真实后端API
-    const response = await axios.post('http://localhost:8000/chat', {
-      message: userMessage
+    // 添加AI消息占位符（显示"正在输入..."）
+    const aiMessageIndex = messages.value.push({
+      type: 'assistant',
+      content: '正在思考...',
+      time: formatTime(),
+      avatar: assistantAvatar,
+      isTyping: true
+    }) - 1
+    
+    // 滚动到底部
+    scrollToBottom()
+    
+    // ✅ 调用流式后端API
+    const response = await fetch('http://localhost:8000/chat/stream', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: userMessage,
+        mode: 'rag'  // 使用RAG模式
+      })
     })
     
-    // 添加AI回复
-    messages.value.push({
-      type: 'assistant',
-      content: response.data.message,  // 使用DeepSeek的真实回复
-      time: formatTime(),
-      avatar: assistantAvatar
-    })
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`)
+    }
+    
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let aiResponse = ''
+    
+    // 清空"正在思考..."占位符，开始流式输出
+    messages.value[aiMessageIndex].content = ''
+    messages.value[aiMessageIndex].isTyping = false
+    
+    while (true) {
+      const { done, value } = await reader.read()
+      
+      if (done) break
+      
+      const chunk = decoder.decode(value)
+      aiResponse += chunk
+      
+      // 实时更新AI回复内容
+      messages.value[aiMessageIndex].content = aiResponse
+      
+      // 滚动到底部
+      scrollToBottom()
+      
+      // 添加微小延迟，让用户能看到逐字输出效果
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
     
   } catch (error) {
     console.error('请求失败:', error)
     
     // 错误处理
-    messages.value.push({
-      type: 'assistant',
-      content: '抱歉，服务暂时不可用，请稍后重试。',
-      time: formatTime(),
-      avatar: assistantAvatar
-    })
+    if (messages.value.length > 0) {
+      const lastMessage = messages.value[messages.value.length - 1]
+      if (lastMessage.type === 'assistant' && lastMessage.content === '正在思考...') {
+        lastMessage.content = '抱歉，服务暂时不可用，请稍后重试。'
+        lastMessage.isTyping = false
+      } else {
+        messages.value.push({
+          type: 'assistant',
+          content: '抱歉，服务暂时不可用，请稍后重试。',
+          time: formatTime(),
+          avatar: assistantAvatar,
+          isTyping: false
+        })
+      }
+    }
+    
+    // 滚动到底部
+    scrollToBottom()
+  } finally {
+    // 清除加载状态
+    isLoading.value = false
   }
-  
-  // 滚动到底部
-  scrollToBottom()
 }
 
 // 滚动到底部函数
@@ -173,72 +234,61 @@ onMounted(() => {
 })
 </script>
 
-
-
 <style scoped>
 /* === 核心修复：确保flex布局正常工作 === */
 .chat-container {
   max-width: 800px;
   margin: 0 auto;
-  padding: 0;  /* 关键修改：移除padding，让子元素控制 */
+  padding: 0;
   height: 100vh;
   display: flex;
   flex-direction: column;
   background: #f5f7fa;
-  overflow: hidden;  /* 防止整个容器滚动 */
+  overflow: hidden;
 }
 
 /* === 1. 顶部状态栏固定 === */
 .status-bar {
   background: white;
   padding: 12px 20px;
-  border-radius: 0;  /* 关键：去掉圆角 */
+  border-radius: 0;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
   margin-bottom: 8px;
-  position: sticky;  /* 关键：粘性定位 */
-  top: 0;            /* 关键：固定在顶部 */
-  z-index: 1000;     /* 关键：确保在最上层 */
-  flex-shrink: 0;    /* 关键：不收缩 */
+  position: sticky;
+  top: 0;
+  flex-shrink: 0;
+  z-index: 1000;
 }
 
 /* === 2. 消息区域可滚动 === */
 .message-area {
-  flex: 1;           /* 关键：占据剩余所有空间 */
+  flex: 1;
   margin-bottom: 12px;
-  min-height: 0;     /* 关键：允许收缩 */
-  display: flex;     /* 关键：flex容器 */
-  flex-direction: column;
-}
-
-.message-card {
-  height: 100%;      /* 关键：占满父容器 */
-  background: white;
-  border-radius: 0;  /* 关键：去掉圆角 */
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
 .message-content {
-  flex: 1;           /* 关键：占满card的剩余空间 */
-  overflow-y: auto;  /* 关键：垂直滚动 */
+  flex: 1;
+  overflow-y: auto;
   padding: 16px;
-  min-height: 0;     /* 关键：允许收缩 */
+  min-height: 0;
 }
 
 /* === 3. 底部输入框固定 === */
 .input-area {
   background: white;
   padding: 16px;
-  border-radius: 0;  /* 关键：去掉圆角 */
-  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.1);  /* 关键：顶部阴影 */
-  position: sticky;  /* 关键：粘性定位 */
-  bottom: 0;         /* 关键：固定在底部 */
-  z-index: 1000;     /* 关键：确保在最上层 */
-  flex-shrink: 0;    /* 关键：不收缩 */
+  border-radius: 0;
+  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.1);
+  position: sticky;
+  bottom: 0;
+  z-index: 1000;
+  flex-shrink: 0;
 }
 
-/* === 以下是你原有的样式，保持不变或微调 === */
-
+/* === 状态栏样式 === */
 .status-content {
   display: flex;
   justify-content: space-between;
@@ -253,8 +303,8 @@ onMounted(() => {
 
 .status-indicator {
   display: flex;
-  align-items: center;
   gap: 6px;
+  align-items: center;
 }
 
 .status-dot {
@@ -276,7 +326,7 @@ onMounted(() => {
   100% { opacity: 1; }
 }
 
-/* 欢迎消息样式 */
+/* === 欢迎消息样式 === */
 .welcome-message {
   margin-bottom: 16px;
 }
@@ -288,13 +338,7 @@ onMounted(() => {
   max-width: 70%;
 }
 
-.empty-message {
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 20px;
-}
-
+/* === 消息列表样式 === */
 .messages-list {
   display: flex;
   flex-direction: column;
@@ -344,10 +388,8 @@ onMounted(() => {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
   min-width: 80px;
   max-width: 70%;
-  word-wrap: break-word;
   line-height: 1.5;
   width: fit-content;
-  max-width: 70%;
 }
 
 /* 客服消息气泡（渐变背景：浅绿色） */
@@ -390,7 +432,31 @@ onMounted(() => {
   left: 4px;
 }
 
-/* 滚动条样式 */
+/* === 打字指示器样式 === */
+.typing-indicator {
+  display: flex;
+  gap: 4px;
+  margin-top: 8px;
+  align-items: center;
+}
+
+.typing-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #999;
+  animation: typing 1.4s infinite ease-in-out;
+}
+
+.typing-dot:nth-child(1) { animation-delay: -0.32s; }
+.typing-dot:nth-child(2) { animation-delay: -0.16s; }
+
+@keyframes typing {
+  0%, 80%, 100% { transform: scale(0.8); opacity: 0.5; }
+  40% { transform: scale(1); opacity: 1; }
+}
+
+/* === 滚动条样式 === */
 .message-content::-webkit-scrollbar {
   width: 6px;
 }
@@ -409,29 +475,37 @@ onMounted(() => {
   background: #a8a8a8;
 }
 
-/* === 移动端适配 - 修改高度计算 === */
+/* === 移动端适配 === */
 @media (max-width: 768px) {
   .chat-container {
-    padding: 0;  /* 关键：移动端也去掉padding */
+    padding: 0;
     height: 100vh;
-    max-width: 100%;
   }
   
   .status-bar {
     padding: 10px 12px;
-    border-radius: 0;  /* 关键：去掉圆角 */
+    border-radius: 0;
     margin-bottom: 6px;
   }
   
   .message-content {
-    height: auto;  /* 关键：改为auto，flex布局控制 */
     padding: 10px;
   }
   
-  /* 其他移动端样式保持不变... */
+  .input-area {
+    padding: 12px;
+  }
+  
+  .message-bubble {
+    max-width: 85%;
+  }
+  
+  .message-text {
+    font-size: 13px;
+  }
 }
 
-/* === 关键：为Element Plus输入框添加样式 === */
+/* === Element Plus样式覆盖 === */
 :deep(.el-input) {
   border-radius: 8px;
 }
