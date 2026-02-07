@@ -18,10 +18,13 @@ langchain == 0.2.16
 langchain-community == 0.2.11
 langchain-openai == 0.1.23
 
+# OpenAI兼容API客户端（用于DeepSeek）
+openai==1.30.0
+
 # 向量数据库和嵌入
 chromadb == 0.4.22
-faiss-cpu == 1.7.4
-sentence-transformers == 2.7.0
+# faiss-cpu == 1.7.4
+# sentence-transformers == 2.7.0
 tiktoken == 0.5.2
 
 # 文档处理
