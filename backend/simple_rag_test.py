@@ -54,8 +54,10 @@ def load_vue_documents():
     # Find all markdown files
     md_files = glob.glob(os.path.join(DOCS_DIR, "**/*.md"), recursive=True)
     
+    logger.info(f"Found {len(md_files)} markdown files")
+    
     documents = []
-    for file_path in md_files[:10]:  # Only load first 10 files for testing
+    for file_path in md_files:  # Load ALL files
         try:
             with open(file_path, 'r', encoding='utf-8') as f:
                 content = f.read()
